@@ -22,6 +22,7 @@ def main():
     p.add_argument("--asl", action="store_true", help="Use Asymmetric Loss instead of BCE")
     p.add_argument("--no-dpm", action="store_true", help="Baseline CNN: remove every DPM")
     p.add_argument("--fp32", action="store_true", help="Train in full precision (slower, no fp16 overflow)")
+    p.add_argument("--paper-schedule", action="store_true", help="AdamW, then SGD for the last 20 epochs (as the paper says)")
     p.add_argument("--ckpt-dir", default="checkpoint")
     p.add_argument("--resume", default=None)
     p.add_argument("--seed", type=int, default=3529, help="Training seed (the data split stays fixed)")
@@ -36,6 +37,7 @@ def main():
         use_asl=args.asl,
         use_dpm=not args.no_dpm,
         use_amp=not args.fp32,
+        paper_schedule=args.paper_schedule,
         ckpt_dir=args.ckpt_dir,
         resume=args.resume,
         seed=args.seed,

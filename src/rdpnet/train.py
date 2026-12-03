@@ -24,6 +24,8 @@ def train(
     use_asl: bool = False,
     use_dpm: bool = True,
     use_amp: bool = True,
+    paper_schedule: bool = False,
+    sgd_last: int = 20,
     ckpt_dir: str = "checkpoint",
     resume: Optional[str] = None,
     seed: int = 3529,
@@ -38,7 +40,11 @@ def train(
     # the model always outputs logits; the sigmoid happens inside the loss and in evaluate()
     model = RDPNet(output_dim=output_dim, in_channels=in_channels, apply_sigmoid=False, use_dpm=use_dpm).to(device)
     criterion = AsymmetricLoss() if use_asl else nn.BCEWithLogitsLoss()
-    optimizer = optim.Adam(model.parameters(), lr=lr)
+    # released code: Adam for every epoch. Paper: AdamW, then SGD for the last 20 epochs
+    if paper_schedule:
+        optimizer = optim.AdamW(model.parameters(), lr=lr)  # PyTorch's default weight decay (0.01); the paper gives none
+    else:
+        optimizer = optim.Adam(model.parameters(), lr=lr)
     scaler = torch.amp.GradScaler(enabled=use_amp)  # mixed precision: scales the loss so small fp16 gradients don't round to zero
 
     if resume and os.path.isfile(resume):
@@ -51,6 +57,9 @@ def train(
 
     best_acc, best_epoch = -1.0, -1  # start below 0 so best.mdl is always saved at least once
     for epoch in range(epochs):
+        if paper_schedule and epoch == epochs - sgd_last:
+            optimizer = optim.SGD(model.parameters(), lr=1e-3, momentum=0.9)  # SGD settings aren't in the paper: assumed
+            print(f"switched to SGD at epoch {epoch}")
         model.train()
         for x, y in tqdm(train_loader, desc=f"epoch {epoch + 1}/{epochs}", leave=False):
             x = x.unsqueeze(1).to(device)
@@ -59,6 +68,8 @@ def train(
             with torch.autocast(device_type="cuda", dtype=torch.float16, enabled=use_amp):  # half precision unless --fp32
                 logits = model(x)
             loss = criterion(logits.float(), y)  # loss in full precision
+            if use_asl and paper_schedule:
+                loss = loss / y.numel()  # ASL adds up over maps and labels; averaging keeps SGD's steps the size they are for BCE
 
             optimizer.zero_grad()
             scaler.scale(loss).backward()
